@@ -1,0 +1,117 @@
+# "org" ensures this Service is used with the correct Serverless Framework Access Key.
+org: zelimorg
+# The "App" concept acts as a parent container for one or more "Services," which you can configure via the `app` property in `serverless.yml`.
+# Setting an `app` activates Serverless Framework Dashboard features for that Service, such as tracking deployments, sharing outputs and secrets, and enabling metrics, traces, and logs.
+# This is optional. If you don't want to use Dashboard features, don't set this.
+app: test-app
+# "service" is the name of this project. This will also be added to your AWS resource names.
+service: test-project
+
+provider:
+  name: aws
+  runtime: python3.12
+  region: eu-north-1
+  iam:
+    role: arn:aws:iam::095128161658:role/serverless
+  httpApi:
+    authorizers:
+      todoAuthorizers:
+        type: request
+        functionName: authorizer
+        payloadVersion: "2.0"
+        enableSimpleResponses: true
+        identitySource:
+          - $request.header.x-api-key        
+
+# Used to separate all Lambda functions when deployed to AWS
+package:
+  individually: true
+  exclude:
+    - '**'   # ← VERY IMPORTANT: excludes everything by default
+
+# LAMBDA FUNCTIONS
+functions:
+  authorizer:
+    handler: functions/authorizer/handler.lambda_handler
+    package:
+      include:
+        - functions/authorizer/**
+
+  getTodo:
+    handler: functions/get_todo/handler.lambda_handler
+    package:
+      include:
+        - functions/get_todo/**
+    events:
+      - httpApi:
+          path: /list
+          method: get    
+
+  postTodo:
+    handler: functions/post_todo/handler.lambda_handler
+    package:
+      include:
+        - functions/post_todo/**
+    events:
+      - httpApi:
+          path: /add
+          method: post
+          authorizer:
+            name: todoAuthorizers # This endpoint is protected by API key
+
+  deleteTodo:
+    handler: functions/delete_todo/handler.lambda_handler
+    package:
+      include:
+        - functions/delete_todo/**
+    events:
+      - httpApi:
+          path: /delete/{pk}
+          method: delete
+
+  emailTodo:
+    handler: functions/email_todo/handler.lambda_handler
+    environment:
+      TOPIC_ARN: !Ref TodoTopic   #!Ref TodoTopic returns TodoTopic ARN  
+    package:
+      include:
+        - functions/email_todo/**
+    events:
+      - eventBridge:
+          eventBus: todo-bus # Creates Event Bus in EventBride
+          pattern: 
+            source:
+              - "todo.api" # Must match with sent event
+            detail-type:
+              - "TodoCreated" # Must match with sent event 
+
+resources:
+  Resources:
+
+    TodoDB:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: todo-table
+        AttributeDefinitions:
+          - AttributeName: pk
+            AttributeType: S
+          - AttributeName: sk
+            AttributeType: S
+        KeySchema:
+          - AttributeName: pk
+            KeyType: HASH # HASH = Partition key
+          - AttributeName: sk
+            KeyType: RANGE # RANGE = Sort key
+        BillingMode: PAY_PER_REQUEST
+
+    TodoTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: todo-topic
+
+    TodoTopicSubscription:
+      Type: AWS::SNS::Subscription
+      Properties:
+        TopicArn: !Ref TodoTopic
+        Protocol: email
+        Endpoint: selim-kose@live.com        
